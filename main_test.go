@@ -21,7 +21,7 @@ func TestPRNumbers(t *testing.T) {
 func TestPickerRows(t *testing.T) {
 	p := pull{Number: 12, Title: "Fix\nissue\t\x1b[31m", IsDraft: true, BaseRefName: "main", Additions: 2}
 	p.Author.Login = "sam"
-	got := rows([]pull{p}, true)
+	got := rows(stackRows([]pull{p}, ""), true)
 	if got != "12\t#12  [draft] Fix issue [31m  ·  @sam  → main  ·  +2 −0\n" {
 		t.Fatal(got)
 	}
