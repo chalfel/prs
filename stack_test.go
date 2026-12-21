@@ -22,8 +22,8 @@ func TestStacks(t *testing.T) {
 			t.Errorf("filter %q got %s want %s", filter, ids, want)
 		}
 	}
-	tree := rows(stackRows(pulls, ""), true)
-	for _, s := range []string{"1\t#1 · stack", "2\t└─ #2 ← #1", "5\t   ├─ #5 ← #2", "3\t   └─ #3 ← #2"} {
+	tree := rows(stackRows(pulls, ""), false)
+	for _, s := range []string{"#1 · stack", "└─ #2 ← #1", "   ├─ #5 ← #2", "   └─ #3 ← #2"} {
 		if !strings.Contains(tree, s) {
 			t.Errorf("missing %q in %q", s, tree)
 		}

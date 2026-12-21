@@ -65,6 +65,7 @@ Run `prs` in a GitHub repository. Type to filter the 200 most recent open PRs by
 | Ctrl-D | Read the PR description |
 | Ctrl-A | Read PR documents and list Actions artifacts |
 | Ctrl-S | Focus the selected stack, starting at its base |
+| Ctrl-Y | Confirm approval of the selected PR only |
 | Ctrl-R | Refresh the list |
 | q | Return from less to the picker |
 | Esc | Exit |
@@ -89,13 +90,20 @@ Direct commands work for open and closed PRs:
 ```sh
 prs 84
 prs 84 desc
+prs 84 approve
 prs 84 artifacts
 prs 84 artifact 2
 ```
 
 Markdown appears as text. HTML documents include links for viewing on GitHub. Actions artifacts link to the files from up to 30 workflow runs matching the current head SHA. Runs on merge commits can be absent. No attachments are executed or downloaded automatically.
 
-Only `gh` is required for basic use. Without fzf the list prints to stdout. Without delta the diff is plain text. Pipe `prs` or `prs 84` to another command for plain output. The tool uses your existing GitHub CLI authentication and the repository selected by gh. It never checks out code or writes to GitHub.
+Only `gh` is required for basic use. Without fzf the list prints to stdout. Without delta the diff is plain text. Pipe `prs` or `prs 84` to another command for plain output. The tool uses your existing GitHub CLI authentication and the repository selected by gh. It never checks out code. Approval is the only action that writes to GitHub.
+
+## Approving a pull request
+
+Press Ctrl-Y in the list or stack picker, or run `prs 84 approve` in an interactive terminal. Check the repository, PR number, target branch, commit and account. Type `y` and press Enter to submit a GitHub approval. Any other response cancels. No merge is performed.
+
+Approval applies only to the selected PR and the displayed head commit. If the base or head changes after listing, refresh with Ctrl-R and review again. The direct command starts from the current GitHub version. Both paths recheck the PR and account before submission. Drafts, closed PRs and self-approvals are blocked. GitHub permissions and branch rules still apply.
 
 ## Build
 
