@@ -3,7 +3,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -32,7 +31,6 @@ Enter diff • Ctrl-D description • Ctrl-A artifacts • Ctrl-S stack • Ctrl
 Shift + arrows scroll preview • q back from reader • Esc exit`
 
 func main() {
-	os.Setenv("GH_PAGER", "cat")
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "prs:", err)
 		os.Exit(1)
@@ -93,22 +91,9 @@ func run(args []string) error {
 		return approveSelected(n, args[2])
 	}
 	if len(args) == 3 && args[1] == "artifact" && number(args[2]) {
-		b, err := gh("pr-artifact", "view", n, args[2], "--json", "body", "--jq", ".body")
-		if err != nil {
-			return err
-		}
-		return read(clean(string(b)))
+		return document(n, args[2])
 	}
 	return errors.New("unknown command (see prs --help)")
-}
-
-func gh(args ...string) ([]byte, error) {
-	b, err := exec.Command("gh", args...).Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return nil, fmt.Errorf("gh %s: %s", args[0], strings.TrimSpace(clean(string(exit.Stderr))))
-	}
-	return b, err
 }
 
 func clean(s string) string {
@@ -136,12 +121,12 @@ type pull struct {
 }
 
 func browse(reload bool, filter string) error {
-	data, err := gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,author,isDraft,additions,deletions,baseRefName,headRefName,isCrossRepository,id,headRefOid,baseRefOid")
+	g, err := client()
 	if err != nil {
 		return err
 	}
-	var prs []pull
-	if err = json.Unmarshal(data, &prs); err != nil {
+	prs, err := g.openPulls()
+	if err != nil {
 		return err
 	}
 	items := stackRows(prs, filter)
@@ -223,7 +208,11 @@ func diff(n string, preview bool) error {
 	if width < 1 {
 		width = 100
 	}
-	b, err := gh("pr", "diff", n, "--color", "never")
+	g, err := client()
+	if err != nil {
+		return err
+	}
+	b, _, err := g.do("GET", g.path("/pulls/%s", n), "application/vnd.github.diff", nil)
 	if err != nil {
 		return err
 	}

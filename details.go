@@ -1,19 +1,29 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
 func details(n string) (pull, error) {
-	var p pull
-	data, err := gh("pr", "view", n, "--json", "number,title,body,author,baseRefName,headRefName,headRefOid,url")
+	g, err := client()
 	if err != nil {
-		return p, err
+		return pull{}, err
 	}
-	err = json.Unmarshal(data, &p)
-	return p, err
+	var r struct {
+		Number      int
+		Title, Body string
+		URL         string `json:"html_url"`
+		User        struct{ Login string }
+		Head, Base  struct{ Ref, SHA string }
+	}
+	if err = g.get(g.path("/pulls/%s", n), &r); err != nil {
+		return pull{}, err
+	}
+	p := pull{Number: r.Number, Title: r.Title, Body: r.Body, URL: r.URL, BaseRefName: r.Base.Ref, HeadRefName: r.Head.Ref, HeadRefOid: r.Head.SHA}
+	p.Author.Login = r.User.Login
+	return p, nil
 }
 
 func description(n string) error {
@@ -28,18 +38,34 @@ func description(n string) error {
 	return read(fmt.Sprintf("#%d  %s\n@%s  ·  %s → %s\n%s\n\n%s\n", p.Number, line(p.Title), line(p.Author.Login), line(p.HeadRefName), line(p.BaseRefName), line(p.URL), body))
 }
 
-func documents(n string) string {
-	data, err := gh("pr-artifact", "list", n, "--json", "number,name,body,url,type,commitOid")
+type prDocument struct {
+	Number           int
+	Name, Body, Type string
+	CommitOid        string `json:"commit_oid"`
+}
+
+func document(n, id string) error {
+	g, err := client()
 	if err != nil {
-		return "Check repository access and the gh-pr-artifact extension.\n" + err.Error() + "\n"
+		return err
 	}
-	var docs []struct {
-		Number                           int
-		Name, Body, URL, Type, CommitOid string
+	var r struct{ Artifact prDocument }
+	if err = g.get(g.path("/pulls/%s/artifacts/%s", n, id), &r); err != nil {
+		return err
 	}
-	if err = json.Unmarshal(data, &docs); err != nil {
+	return read(clean(r.Artifact.Body) + "\n")
+}
+
+func documents(p pull) string {
+	g, err := client()
+	if err != nil {
 		return err.Error() + "\n"
 	}
+	pages, err := getAll[[]prDocument](g, g.path("/pulls/%d/artifacts?per_page=100", p.Number))
+	if err != nil {
+		return "PR documents are in preview. Check that your account and token have access.\n" + err.Error() + "\n"
+	}
+	docs := slices.Concat(pages...)
 	if len(docs) == 0 {
 		return "No PR documents for this version.\n"
 	}
@@ -49,7 +75,7 @@ func documents(n string) string {
 		if commit == "" {
 			commit = "unversioned"
 		}
-		fmt.Fprintf(&b, "\n[%d] %s  ·  %.12s\n%s\n", doc.Number, line(doc.Name), line(commit), line(doc.URL))
+		fmt.Fprintf(&b, "\n[%d] %s  ·  %.12s\n%s\n", doc.Number, line(doc.Name), line(commit), fmt.Sprintf("%s/artifacts/%d", line(p.URL), doc.Number))
 		if doc.Type == "embedded_html" {
 			b.WriteString("HTML document — open the link above to view it.\n")
 		} else {
@@ -60,12 +86,14 @@ func documents(n string) string {
 }
 
 func actions(p pull) string {
-	data, err := gh("run", "list", "--commit", p.HeadRefOid, "--limit", "30", "--json", "databaseId")
+	g, err := client()
 	if err != nil {
 		return err.Error() + "\n"
 	}
-	var runs []struct{ DatabaseID int64 }
-	if err = json.Unmarshal(data, &runs); err != nil {
+	var runs struct {
+		Runs []struct{ ID int64 } `json:"workflow_runs"`
+	}
+	if err = g.get(g.path("/actions/runs?per_page=30&head_sha=%s", p.HeadRefOid), &runs); err != nil {
 		return err.Error() + "\n"
 	}
 	var b strings.Builder
@@ -73,21 +101,15 @@ func actions(p pull) string {
 	if !found {
 		return "Missing repository URL.\n"
 	}
-	for _, run := range runs {
-		api := fmt.Sprintf("repos/{owner}/{repo}/actions/runs/%d/artifacts?per_page=100", run.DatabaseID)
-		raw, err := gh("api", api, "--paginate", "--slurp")
-		if err != nil {
-			fmt.Fprintln(&b, err)
-			continue
-		}
-		var pages []struct {
+	for _, run := range runs.Runs {
+		pages, err := getAll[struct {
 			Artifacts []struct {
 				ID      int64
 				Name    string
 				Expired bool
 			}
-		}
-		if err = json.Unmarshal(raw, &pages); err != nil {
+		}](g, g.path("/actions/runs/%d/artifacts?per_page=100", run.ID))
+		if err != nil {
 			fmt.Fprintln(&b, err)
 			continue
 		}
@@ -97,7 +119,7 @@ func actions(p pull) string {
 					fmt.Fprintf(&b, "• %s (expired)\n", line(a.Name))
 					continue
 				}
-				fmt.Fprintf(&b, "• %s\n  %s/actions/runs/%d/artifacts/%d\n", line(a.Name), line(root), run.DatabaseID, a.ID)
+				fmt.Fprintf(&b, "• %s\n  %s/actions/runs/%d/artifacts/%d\n", line(a.Name), line(root), run.ID, a.ID)
 			}
 		}
 	}
@@ -112,7 +134,7 @@ func artifacts(n string) error {
 		return err
 	}
 	docs := make(chan string, 1)
-	go func() { docs <- documents(n) }()
+	go func() { docs <- documents(p) }()
 	files := actions(p)
 	return read(fmt.Sprintf("#%d  %s\n%s\n\nPR DOCUMENTS\n%s\nACTIONS  ·  %.12s  ·  last 30 runs\n%s", p.Number, line(p.Title), line(p.URL), <-docs, p.HeadRefOid, files))
 }

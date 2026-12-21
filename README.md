@@ -16,12 +16,10 @@ PR › checkout
 Download a [release](https://github.com/chalfel/prs/releases/latest) for macOS or Linux, on Apple Silicon / ARM64 or Intel / AMD64. Prebuilt binaries don't require Go. For the full experience on macOS:
 
 ```sh
-brew install gh fzf git-delta
-gh auth login
-gh extension install github/gh-pr-artifact
+brew install fzf git-delta
 ```
 
-Skip login if already authenticated. On Linux install [GitHub CLI](https://cli.github.com/), [fzf](https://github.com/junegunn/fzf), [delta](https://github.com/dandavison/delta), and less. The [PR artifact extension](https://github.com/github/gh-pr-artifact) adds support for documents attached to PRs.
+On Linux install [fzf](https://github.com/junegunn/fzf), [delta](https://github.com/dandavison/delta), and less.
 
 Run this in a POSIX shell to install the latest binary in `~/.local/bin`:
 
@@ -35,7 +33,9 @@ Run this in a POSIX shell to install the latest binary in `~/.local/bin`:
   esac
   asset="prs-$(uname -s | tr '[:upper:]' '[:lower:]')-$arch"
   cd "$(mktemp -d)"
-  gh release download -R chalfel/prs -p "$asset" -p checksums.txt
+  url=https://github.com/chalfel/prs/releases/latest/download
+  curl -fsSLO "$url/$asset"
+  curl -fsSLO "$url/checksums.txt"
   grep "  $asset$" checksums.txt > selected.txt
   if command -v sha256sum >/dev/null; then
     sha256sum -c selected.txt
@@ -52,6 +52,16 @@ Ensure `~/.local/bin` is on your PATH. Alternatively, with Go 1.26 or newer:
 ```sh
 go install github.com/chalfel/prs@latest
 ```
+
+## Sign in
+
+`prs` calls the GitHub API directly. The [GitHub CLI](https://cli.github.com/) is optional. The first token found is used:
+
+1. `GH_TOKEN` or `GITHUB_TOKEN`. For GitHub Enterprise Server, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`.
+2. The account signed in with `gh auth login`, if `gh` is installed.
+3. The HTTPS credential stored by git for that host. It may lack permission for some actions.
+
+The repository comes from `GH_REPO=[HOST/]OWNER/REPO`, then the choice saved by `gh repo set-default`, then the `upstream`, `github`, or `origin` remote. In a fork without an `upstream` remote, set `GH_REPO` to review the parent's PRs.
 
 ## Review a PR
 
@@ -97,7 +107,7 @@ prs 84 artifact 2
 
 Markdown appears as text. HTML documents include links for viewing on GitHub. Actions artifacts link to the files from up to 30 workflow runs matching the current head SHA. Runs on merge commits can be absent. No attachments are executed or downloaded automatically.
 
-Only `gh` is required for basic use. Without fzf the list prints to stdout. Without delta the diff is plain text. Pipe `prs` or `prs 84` to another command for plain output. The tool uses your existing GitHub CLI authentication and the repository selected by gh. It never checks out code. Approval is the only action that writes to GitHub.
+Only git and a GitHub token are required for basic use. Without fzf the list prints to stdout. Without delta the diff is plain text. Pipe `prs` or `prs 84` to another command for plain output. It never checks out code. Approval is the only action that writes to GitHub.
 
 ## Approving a pull request
 
