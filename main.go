@@ -1,4 +1,4 @@
-// prs is a read-only GitHub pull request browser.
+// prs is a GitHub pull request browser.
 package main
 
 import (
@@ -15,7 +15,7 @@ import (
 	"golang.org/x/term"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 const help = `prs — review GitHub pull requests in your terminal
 
   prs                    Browse open PRs in this repository
@@ -23,11 +23,12 @@ const help = `prs — review GitHub pull requests in your terminal
   prs stack 55           Focus the open stack containing PR #55
   prs 55                 Read the diff
   prs 55 desc            Read the description
+  prs 55 approve         Confirm an approval for this PR only
   prs 55 artifacts       See PR documents and Actions artifacts
   prs 55 artifact 2      Read PR document #2
   prs --version          Print the version
 
-Enter diff • Ctrl-D description • Ctrl-A artifacts • Ctrl-S stack • Ctrl-R refresh
+Enter diff • Ctrl-D description • Ctrl-A artifacts • Ctrl-S stack • Ctrl-Y approve • Ctrl-R refresh
 Shift + arrows scroll preview • q back from reader • Esc exit`
 
 func main() {
@@ -80,11 +81,16 @@ func run(args []string) error {
 		switch args[1] {
 		case "--preview":
 			return diff(n, true)
+		case "approve":
+			return approve(n, "")
 		case "desc":
 			return description(n)
 		case "artifacts":
 			return artifacts(n)
 		}
+	}
+	if len(args) == 3 && args[1] == "--approve-selected" {
+		return approveSelected(n, args[2])
 	}
 	if len(args) == 3 && args[1] == "artifact" && number(args[2]) {
 		b, err := gh("pr-artifact", "view", n, args[2], "--json", "body", "--jq", ".body")
@@ -123,12 +129,14 @@ func has(name string) bool { _, err := exec.LookPath(name); return err == nil }
 type pull struct {
 	Number, Additions, Deletions                           int
 	Title, BaseRefName, HeadRefName, Body, URL, HeadRefOid string
+	ID, BaseRefOid, State                                  string
+	ViewerDidAuthor                                        bool
 	Author                                                 struct{ Login string }
 	IsDraft, IsCrossRepository                             bool
 }
 
 func browse(reload bool, filter string) error {
-	data, err := gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,author,isDraft,additions,deletions,baseRefName,headRefName,isCrossRepository")
+	data, err := gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,author,isDraft,additions,deletions,baseRefName,headRefName,isCrossRepository,id,headRefOid,baseRefOid")
 	if err != nil {
 		return err
 	}
@@ -166,8 +174,8 @@ func browse(reload bool, filter string) error {
 		return err
 	}
 	prompt := "PR › "
-	header := "Enter diff   Ctrl-D desc   Ctrl-A artifacts   Ctrl-R refresh"
-	binds := `enter:execute("$PRS_BIN" {1}),ctrl-d:execute("$PRS_BIN" {1} desc),ctrl-a:execute("$PRS_BIN" {1} artifacts),shift-down:preview-down,shift-up:preview-up`
+	header := "Enter diff   Ctrl-D desc   Ctrl-A artifacts   Ctrl-Y approve   Ctrl-R refresh"
+	binds := `enter:execute("$PRS_BIN" {1}),ctrl-y:execute("$PRS_BIN" {1} --approve-selected {2}),ctrl-d:execute("$PRS_BIN" {1} desc),ctrl-a:execute("$PRS_BIN" {1} artifacts),shift-down:preview-down,shift-up:preview-up`
 	refresh := `"$PRS_BIN" --list`
 	if filter != "" {
 		prompt = "Stack › "
@@ -180,7 +188,7 @@ func browse(reload bool, filter string) error {
 		prompt = "Stack #" + filter + " › "
 	}
 	binds += ",ctrl-r:reload(" + refresh + ")"
-	picker := exec.Command("fzf", "--no-sort", "--layout=reverse", "--border=rounded", "--delimiter=\t", "--with-nth=2..",
+	picker := exec.Command("fzf", "--no-sort", "--layout=reverse", "--border=rounded", "--delimiter=\t", "--with-nth=3..",
 		"--prompt="+prompt, "--header="+header+"   Esc back",
 		`--preview="$PRS_BIN" {1} --preview`, "--preview-window=down,65%,border-top",
 		"--bind="+binds)

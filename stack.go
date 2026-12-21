@@ -102,7 +102,7 @@ func rows(items []stackRow, keys bool) string {
 	for _, row := range items {
 		p := row.pr
 		if keys {
-			fmt.Fprintf(&b, "%d\t", p.Number)
+			fmt.Fprintf(&b, "%d\t%s\t", p.Number, p.snapshot())
 		}
 		draft := ""
 		if p.IsDraft {
