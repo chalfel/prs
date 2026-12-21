@@ -15,17 +15,19 @@ import (
 	"golang.org/x/term"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 const help = `prs — review GitHub pull requests in your terminal
 
   prs                    Browse open PRs in this repository
+  prs stack              Browse linked PRs, base first
+  prs stack 55           Focus the open stack containing PR #55
   prs 55                 Read the diff
   prs 55 desc            Read the description
   prs 55 artifacts       See PR documents and Actions artifacts
   prs 55 artifact 2      Read PR document #2
   prs --version          Print the version
 
-Enter diff • Ctrl-D description • Ctrl-A artifacts • Ctrl-R refresh
+Enter diff • Ctrl-D description • Ctrl-A artifacts • Ctrl-S stack • Ctrl-R refresh
 Shift + arrows scroll preview • q back from reader • Esc exit`
 
 func main() {
@@ -43,7 +45,19 @@ func number(s string) bool {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return browse(false)
+		return browse(false, "")
+	}
+	if args[0] == "stack" || args[0] == "--list" {
+		filter := "all"
+		if args[0] == "--list" {
+			filter = ""
+		}
+		if len(args) == 2 && (number(args[1]) || args[1] == "all") {
+			filter = args[1]
+		} else if len(args) > 1 {
+			return errors.New("usage: prs stack [number]")
+		}
+		return browse(args[0] == "--list", filter)
 	}
 	if len(args) == 1 {
 		switch args[0] {
@@ -53,8 +67,6 @@ func run(args []string) error {
 		case "--version":
 			fmt.Println("prs", version)
 			return nil
-		case "--list":
-			return browse(true)
 		}
 	}
 	n := args[0]
@@ -112,25 +124,11 @@ type pull struct {
 	Number, Additions, Deletions                           int
 	Title, BaseRefName, HeadRefName, Body, URL, HeadRefOid string
 	Author                                                 struct{ Login string }
-	IsDraft                                                bool
+	IsDraft, IsCrossRepository                             bool
 }
 
-func rows(items []pull, keys bool) string {
-	var b strings.Builder
-	for _, p := range items {
-		if keys {
-			fmt.Fprintf(&b, "%d\t", p.Number)
-		}
-		draft := ""
-		if p.IsDraft {
-			draft = "[draft] "
-		}
-		fmt.Fprintf(&b, "#%d  %s%s  ·  @%s  → %s  ·  +%d −%d\n", p.Number, draft, line(p.Title), line(p.Author.Login), line(p.BaseRefName), p.Additions, p.Deletions)
-	}
-	return b.String()
-}
-func browse(reload bool) error {
-	data, err := gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,author,isDraft,additions,deletions,baseRefName")
+func browse(reload bool, filter string) error {
+	data, err := gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,author,isDraft,additions,deletions,baseRefName,headRefName,isCrossRepository")
 	if err != nil {
 		return err
 	}
@@ -138,18 +136,26 @@ func browse(reload bool) error {
 	if err = json.Unmarshal(data, &prs); err != nil {
 		return err
 	}
-	if len(prs) == 0 {
+	items := stackRows(prs, filter)
+	if len(items) == 0 {
 		if !reload {
-			fmt.Println("No open pull requests.")
+			switch filter {
+			case "":
+				fmt.Println("No open pull requests.")
+			case "all":
+				fmt.Println("No linked stacks in the latest 200 open PRs.")
+			default:
+				return fmt.Errorf("PR #%s not found in the latest 200 open PRs", filter)
+			}
 		}
 		return nil
 	}
 	if reload {
-		fmt.Print(rows(prs, true))
+		fmt.Print(rows(items, true))
 		return nil
 	}
 	if !tty() || !has("fzf") {
-		fmt.Print(rows(prs, false))
+		fmt.Print(rows(items, false))
 		if tty() {
 			fmt.Fprintln(os.Stderr, "Install fzf for the picker, or run prs NUMBER.")
 		}
@@ -159,12 +165,27 @@ func browse(reload bool) error {
 	if err != nil {
 		return err
 	}
-	picker := exec.Command("fzf", "--layout=reverse", "--border=rounded", "--delimiter=\t", "--with-nth=2..",
-		"--prompt=PR › ", "--header=Enter diff   Ctrl-D description   Ctrl-A artifacts   Ctrl-R refresh   Esc exit",
+	prompt := "PR › "
+	header := "Enter diff   Ctrl-D desc   Ctrl-A artifacts   Ctrl-R refresh"
+	binds := `enter:execute("$PRS_BIN" {1}),ctrl-d:execute("$PRS_BIN" {1} desc),ctrl-a:execute("$PRS_BIN" {1} artifacts),shift-down:preview-down,shift-up:preview-up`
+	refresh := `"$PRS_BIN" --list`
+	if filter != "" {
+		prompt = "Stack › "
+		refresh += " " + filter
+	}
+	if filter == "" || filter == "all" {
+		header += "   Ctrl-S stack"
+		binds += `,ctrl-s:execute("$PRS_BIN" stack {1})`
+	} else {
+		prompt = "Stack #" + filter + " › "
+	}
+	binds += ",ctrl-r:reload(" + refresh + ")"
+	picker := exec.Command("fzf", "--no-sort", "--layout=reverse", "--border=rounded", "--delimiter=\t", "--with-nth=2..",
+		"--prompt="+prompt, "--header="+header+"   Esc back",
 		`--preview="$PRS_BIN" {1} --preview`, "--preview-window=down,65%,border-top",
-		`--bind=enter:execute("$PRS_BIN" {1}),ctrl-d:execute("$PRS_BIN" {1} desc),ctrl-a:execute("$PRS_BIN" {1} artifacts),ctrl-r:reload("$PRS_BIN" --list),shift-down:preview-down,shift-up:preview-up`)
+		"--bind="+binds)
 	picker.Env = append(os.Environ(), "PRS_BIN="+bin, "SHELL=/bin/sh", "FZF_DEFAULT_OPTS=", "FZF_DEFAULT_OPTS_FILE=")
-	picker.Stdin = strings.NewReader(rows(prs, true))
+	picker.Stdin = strings.NewReader(rows(items, true))
 	picker.Stdout = os.Stdout
 	picker.Stderr = os.Stderr
 	err = picker.Run()

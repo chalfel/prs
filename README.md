@@ -64,9 +64,25 @@ Run `prs` in a GitHub repository. Type to filter the 200 most recent open PRs by
 | Enter | Read the diff full screen |
 | Ctrl-D | Read the PR description |
 | Ctrl-A | Read PR documents and list Actions artifacts |
+| Ctrl-S | Focus the selected stack, starting at its base |
 | Ctrl-R | Refresh the list |
 | q | Return from less to the picker |
 | Esc | Exit |
+
+### Review a stack
+
+`prs` groups linked PRs automatically. Review from the top of the tree down. Each row opens the GitHub diff against that PR's own base. Press `q` to return, then move down to the next change.
+
+```text
+#41 · stack  Add the checkout flag
+└─ #42 ← #41  Calculate fees
+   ├─ #43 ← #42  Show fees in checkout
+   └─ #44 ← #42  Document the fee breakdown
+```
+
+`prs stack` shows only linked groups. `prs stack 43` shows the whole group above, including the sibling PR #44. Ctrl-S opens this focused picker from the list. Esc returns to the previous picker.
+
+The tree matches each base branch to a unique open PR head in the same repository, among the latest 200 open PRs. Fork heads, ambiguous matches and circular links are excluded as parents. Merged ancestors, dependencies expressed only in descriptions and independent branches targeting main are not inferred. A standalone PR can still be opened by number.
 
 Direct commands work for open and closed PRs:
 
