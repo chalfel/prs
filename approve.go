@@ -3,11 +3,11 @@ package main
 import (
 	"bufio"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"golang.org/x/term"
@@ -34,20 +34,22 @@ const approvePR = `mutation($id:ID!, $sha:GitObjectID!) {
 
 func reviewTarget(n string) (pull, string, error) {
 	var result struct {
-		Data struct {
-			Repository struct{ PullRequest pull }
-			Viewer     struct{ Login string }
-		}
+		Repository struct{ PullRequest pull }
+		Viewer     struct{ Login string }
 	}
-	b, err := gh("api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", "n="+n, "-f", "query="+checkPR)
+	g, err := client()
 	if err != nil {
 		return pull{}, "", err
 	}
-	if err = json.Unmarshal(b, &result); err != nil {
+	id, err := strconv.Atoi(n)
+	if err != nil {
 		return pull{}, "", err
 	}
-	p := result.Data.Repository.PullRequest
-	login := result.Data.Viewer.Login
+	if err = g.query(checkPR, map[string]any{"owner": g.repo.owner, "repo": g.repo.name, "n": id}, &result); err != nil {
+		return pull{}, "", err
+	}
+	p := result.Repository.PullRequest
+	login := result.Viewer.Login
 	switch {
 	case p.ID == "" || p.HeadRefOid == "" || p.BaseRefOid == "" || login == "" || fmt.Sprint(p.Number) != n:
 		return p, login, errors.New("could not verify the PR and signed-in account")
@@ -80,24 +82,22 @@ func review(n, expected string, in io.Reader, out io.Writer) error {
 	if user != login || current.snapshot() != p.snapshot() {
 		return errors.New("account or PR changed. Review again before approving")
 	}
-	b, err := gh("api", "graphql", "-f", "query="+approvePR, "-f", "id="+p.ID, "-f", "sha="+p.HeadRefOid)
+	g, err := client()
 	if err != nil {
 		return err
 	}
 	var r struct {
-		Data struct {
-			AddPullRequestReview struct {
-				PullRequestReview struct {
-					State, URL string
-					Commit     struct{ OID string }
-				}
+		AddPullRequestReview struct {
+			PullRequestReview struct {
+				State, URL string
+				Commit     struct{ OID string }
 			}
 		}
 	}
-	if err = json.Unmarshal(b, &r); err != nil {
+	if err = g.query(approvePR, map[string]any{"id": p.ID, "sha": p.HeadRefOid}, &r); err != nil {
 		return err
 	}
-	verdict := r.Data.AddPullRequestReview.PullRequestReview
+	verdict := r.AddPullRequestReview.PullRequestReview
 	if verdict.State != "APPROVED" || verdict.Commit.OID != p.HeadRefOid {
 		return errors.New("could not verify approval. Check GitHub before retrying")
 	}
